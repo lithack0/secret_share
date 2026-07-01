@@ -74,7 +74,7 @@ async function logAction(dbRef, userId, action, metadata = {}) {
 
 function publicUser(u) {
   if (!u) return null
-  return { id: u.id, email: u.email, name: u.name }
+  return { id: u.id, email: u.email, name: u.name, picture: u.picture || null }
 }
 
 function sanitizeSecret(s) {
@@ -171,6 +171,60 @@ async function handleRoute(request, { params }) {
       if (!authPayload) return json({ user: null })
       const user = await db.collection('users').findOne({ id: authPayload.id })
       return json({ user: publicUser(user) })
+    }
+
+    // Emergent-managed Google OAuth: frontend redirects to auth.emergentagent.com,
+    // gets back a session_id in the URL hash fragment, and posts it here. We verify
+    // it server-side against Emergent's session-data endpoint before trusting it.
+    if (matchRoute(path, ['auth', 'google-session']) && method === 'POST') {
+      const body = await request.json()
+      const { session_id } = body || {}
+      if (!session_id) return json({ error: 'session_id is required' }, 400)
+
+      let profile
+      try {
+        const profileRes = await fetch('https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data', {
+          headers: { 'X-Session-ID': session_id },
+        })
+        if (!profileRes.ok) {
+          return json({ error: 'Could not verify Google session' }, 401)
+        }
+        profile = await profileRes.json()
+      } catch (e) {
+        return json({ error: 'Could not reach Google auth service' }, 502)
+      }
+
+      if (!profile?.email) {
+        return json({ error: 'Google session did not return an email' }, 400)
+      }
+
+      const email = profile.email.toLowerCase()
+      let user = await db.collection('users').findOne({ email })
+      if (!user) {
+        user = {
+          id: uuidv4(),
+          email,
+          passwordHash: null,
+          name: profile.name || email.split('@')[0],
+          picture: profile.picture || null,
+          googleId: profile.id || null,
+          createdAt: new Date(),
+        }
+        await db.collection('users').insertOne(user)
+        await logAction(db, user.id, 'register_google', {})
+      } else if (!user.googleId || !user.picture) {
+        await db.collection('users').updateOne(
+          { id: user.id },
+          { $set: { googleId: profile.id || user.googleId || null, picture: profile.picture || user.picture || null } }
+        )
+        user = await db.collection('users').findOne({ id: user.id })
+      }
+
+      const token = signToken({ id: user.id, email: user.email })
+      const res = json({ user: publicUser(user) })
+      res.cookies.set('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 7 * 24 * 3600 })
+      await logAction(db, user.id, 'login_google', {})
+      return res
     }
 
     const authPayload = getUserFromRequest(request)

@@ -2,6 +2,7 @@
 
 import { Shield, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 
 export default function Header({ user, navigate, onLogout = () => {} }) {
   return (
@@ -16,6 +17,12 @@ export default function Header({ user, navigate, onLogout = () => {} }) {
         </button>
         {user ? (
           <div className="flex items-center gap-3">
+            <Avatar className="w-7 h-7 hidden sm:flex">
+              <AvatarImage src={user.picture || undefined} alt={user.name} />
+              <AvatarFallback className="bg-blue-600/20 text-blue-400 text-xs">
+                {(user.name || user.email || '?').slice(0, 1).toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
             <span className="text-sm text-muted-foreground hidden sm:inline">{user.name}</span>
             <Button variant="ghost" size="sm" onClick={onLogout}>
               <LogOut className="w-4 h-4 mr-1" /> Logout

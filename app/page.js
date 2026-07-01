@@ -17,6 +17,7 @@ function AppContent() {
   const view = searchParams.get('view') || 'landing'
 
   const [user, setUser] = useState(undefined)
+  const [googleProcessing, setGoogleProcessing] = useState(false)
 
   const fetchMe = useCallback(async () => {
     try {
@@ -31,6 +32,31 @@ function AppContent() {
   useEffect(() => {
     fetchMe()
   }, [fetchMe])
+
+  // Handle return from Emergent-managed Google auth: it appends #session_id=... to the URL
+  useEffect(() => {
+    const hash = window.location.hash
+    if (hash && hash.includes('session_id=')) {
+      const sessionId = hash.split('session_id=')[1].split('&')[0]
+      setGoogleProcessing(true)
+      fetch('/api/auth/google-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ session_id: sessionId }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search)
+          if (data.user) {
+            setUser(data.user)
+            navigate('dashboard')
+          }
+          setGoogleProcessing(false)
+        })
+        .catch(() => setGoogleProcessing(false))
+    }
+  }, [])
 
   const navigate = useCallback(
     (newView, extraParams = {}) => {
@@ -48,10 +74,13 @@ function AppContent() {
     navigate('landing')
   }
 
-  if (user === undefined) {
+  if (user === undefined || googleProcessing) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+          {googleProcessing && <p className="text-sm text-muted-foreground">Signing you in with Google...</p>}
+        </div>
       </div>
     )
   }
